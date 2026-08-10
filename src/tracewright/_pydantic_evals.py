@@ -1,9 +1,7 @@
-"""Adapter from tracewright TraceRows to pydantic_evals.Dataset.
+"""Adapter from normalized ``TraceRow`` records to ``pydantic_evals.Dataset``.
 
-The right architecture: tracewright produces the trace-replay shape; pydantic-evals
-owns the evaluator + reporting shape (LLMJudge, Equals, IsInstance, embedding-cosine
-custom evaluators, markdown reports, async retries). This module bridges them so
-existing tracewright JSONL traces feed straight into the pydantic-evals workflow.
+Pydantic Evals owns evaluation and reporting. Tracewright owns only capture,
+normalization, and deterministic case construction.
 
 Usage:
 
@@ -47,13 +45,13 @@ def to_pydantic_evals_dataset(
     case_name_template: str = "trace-{ts}",
     evaluators: tuple[Evaluator, ...] = (),
     pydantic_ai_logfire: bool = False,
-) -> Dataset:
+) -> Dataset[str, str, TraceRow]:
     """Build a pydantic_evals.Dataset from a JSONL trace.
 
-    `source` accepts a path to an f3dx-shaped or pydantic-ai-logfire-shaped
-    JSONL file, or an iterable of TraceRow records. When pydantic_ai_logfire
-    is True and source is a path, the OTel-span parser is used; otherwise
-    the f3dx JSONL parser.
+    ``source`` accepts an f3dx-shaped JSONL path or an iterable of ``TraceRow``
+    records. The legacy ``pydantic_ai_logfire`` flag reads an explicitly
+    serialized span-per-line OTel file; it does not read the Logfire Query API
+    response envelope. Prefer ``PydanticAITraceExporter.rows`` for new code.
 
     `evaluators` forwards to pydantic_evals.Dataset; pass any of its built-in
     evaluators (Equals, IsInstance, Contains, Python, MaxDuration, LLMJudge)
@@ -75,7 +73,7 @@ def to_pydantic_evals_dataset(
     else:
         rows = source
 
-    cases: list[Case] = []
+    cases: list[Case[str, str, TraceRow]] = []
     for i, row in enumerate(rows):
         if row.prompt is None or row.output is None:
             continue
@@ -85,11 +83,13 @@ def to_pydantic_evals_dataset(
             model=row.model or "unknown",
         )
         cases.append(
-            Case(
+            Case[str, str, TraceRow](
                 name=case_name,
                 inputs=row.prompt,
                 expected_output=row.output,
                 metadata=row,
             )
         )
-    return Dataset(name=name, cases=cases, evaluators=evaluators)
+    if name is None:
+        name = Path(source).stem if isinstance(source, str | Path) else "tracewright-eval"
+    return Dataset[str, str, TraceRow](name=name, cases=cases, evaluators=evaluators)

@@ -1,4 +1,4 @@
-"""Tests for the pydantic-ai logfire JSONL span adapter."""
+"""Tests for the legacy serialized Pydantic AI OTel span adapter."""
 
 from __future__ import annotations
 
@@ -25,10 +25,20 @@ def test_parser_extracts_prompt_system_output_model() -> None:
     assert first.system_prompt == "you are a calculator"
     assert first.output == "4"
     assert first.model == "gpt-4"
+    assert first.source == "pydantic-ai-otel-jsonl"
     second = rows[1]
     assert second.prompt == "what is the capital of France"
     assert second.system_prompt is None
     assert second.output == "Paris"
+
+
+def test_parser_rejects_redacted_or_malformed_message_content() -> None:
+    lines = [
+        '{"attributes":{"gen_ai.input.messages":"not-json","gen_ai.output.messages":"[]"}}',
+        '{"attributes":{"gen_ai.input.messages":"[{\\"role\\":\\"user\\",\\"parts\\":[{\\"type\\":\\"text\\"}]}]",'
+        '"gen_ai.output.messages":"[{\\"role\\":\\"assistant\\",\\"parts\\":[{\\"type\\":\\"text\\"}]}]"}}',
+    ]
+    assert list(parse_pydantic_ai_jsonl(lines)) == []
 
 
 def test_parser_duration_from_unix_nanos() -> None:

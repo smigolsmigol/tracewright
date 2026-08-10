@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "tracewright"
 version = "0.0.8"
-description = "Replay-driven eval for f3dx and pydantic-ai traces. Take a JSONL trace, swap the model, get a per-case diff."
+description = "Convert captured Pydantic AI OpenTelemetry spans into replayable Pydantic Evals datasets."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -23,8 +23,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-pydantic-ai = ["pydantic-ai>=1.87"]
-pydantic-evals = ["pydantic-evals>=1.87"]
+pydantic-ai = [
+    "opentelemetry-sdk>=1.30",
+    "pydantic-ai>=2.27,<3",
+]
+pydantic-evals = ["pydantic-evals>=2.27,<3"]
 cache = [
     # f3dx.cache.cached_call -- the f3d1-wide convention for real-API
     # benches and integration tests. fixture-backed playback so trace
@@ -37,7 +40,9 @@ cache = [
 ]
 dev = [
     "pytest>=8.0",
-    "pydantic-ai>=1.87",
+    "opentelemetry-sdk>=1.30",
+    "pydantic-ai>=2.27,<3",
+    "pydantic-evals>=2.27,<3",
     "f3dx>=0.0.18",
     "ruff>=0.7",
     "mypy>=1.10",

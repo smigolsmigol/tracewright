@@ -63,6 +63,7 @@ def test_enforce_pass_rate_passes() -> None:
 def test_enforce_pass_rate_fails_when_divergent() -> None:
     def half(case):
         return case.baseline_output if case.prompt.startswith("what is 2") else "WRONG"
+
     report = _build_report(half)
     failures = enforce_budgets(report, parse_budgets("pass_rate=>=1.0"))
     assert len(failures) == 1
@@ -83,6 +84,7 @@ def test_enforce_unknown_metric_returns_failure() -> None:
     failures = enforce_budgets(report, parse_budgets("nonsense=>=1.0"))
     assert len(failures) == 1
     assert "unknown metric" in failures[0].detail
+    assert "tokens_in, tokens_out, tokens_total" in failures[0].detail
 
 
 def test_enforce_relative_latency_pass_when_faster() -> None:

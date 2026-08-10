@@ -1,9 +1,6 @@
-"""tracewright - replay-driven eval over f3dx / pydantic-ai JSONL traces.
+"""Turn captured agent observations into replayable evaluation cases."""
 
-Take a recorded trace, hold the input distribution fixed, swap the model
-or prompt, get a per-case diff. The artifact f3dx and pydantic-ai already
-emit becomes the regression suite.
-"""
+from typing import TYPE_CHECKING, Any
 
 from tracewright._budget import (
     BudgetConstraint,
@@ -27,12 +24,17 @@ from tracewright._score import (
     tool_call_divergence,
 )
 
+if TYPE_CHECKING:
+    from tracewright._pydantic_ai_capture import CaptureStats, PydanticAITraceExporter
+
 __all__ = [
     "BudgetConstraint",
     "BudgetFailure",
+    "CaptureStats",
     "ExactMatchScorer",
     "LatencyStats",
     "Message",
+    "PydanticAITraceExporter",
     "PydanticEquivalenceScorer",
     "ReplayCase",
     "ReplayEngine",
@@ -54,6 +56,14 @@ __all__ = [
     "tool_call_divergence",
 ]
 __version__ = "0.0.8"
+
+
+def __getattr__(name: str) -> Any:
+    if name in {"CaptureStats", "PydanticAITraceExporter"}:
+        from tracewright._pydantic_ai_capture import CaptureStats, PydanticAITraceExporter
+
+        return {"CaptureStats": CaptureStats, "PydanticAITraceExporter": PydanticAITraceExporter}[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def to_pydantic_evals_dataset(*args: object, **kwargs: object) -> object:

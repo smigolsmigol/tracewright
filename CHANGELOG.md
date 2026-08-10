@@ -11,6 +11,22 @@ project tracks [SemVer](https://semver.org/).
 - `[cache]` extra: pulls in `f3dx.cache.cached_call` so candidate
   fns wrap into a fixture file the rest of the team can replay
   without an API key.
+- Capture Pydantic AI 2.27 OpenTelemetry model-request spans in process and
+  convert them into replayable Pydantic Evals cases without a provider key or
+  hosted observability backend.
+- Preserve source, trace/span identity, system instructions, token counts, and
+  explicit capture dispositions for redacted or malformed model spans.
+
+### Fixed
+
+- Supply a deterministic default dataset name for compatibility with
+  current `pydantic-evals` releases.
+
+### Changed
+
+- Replace the unsupported "Logfire JSONL" acquisition claim with the real
+  in-process OpenTelemetry contract. The legacy JSONL parser now states its
+  exact span-per-line input boundary.
 
 ## [0.0.8] - 2026-04-30
 

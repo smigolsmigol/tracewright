@@ -1,150 +1,128 @@
 # tracewright
 
+[![CI](https://github.com/smigolsmigol/tracewright/actions/workflows/ci.yml/badge.svg)](https://github.com/smigolsmigol/tracewright/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/tracewright)](https://pypi.org/project/tracewright/)
+[![Python](https://img.shields.io/pypi/pyversions/tracewright)](https://pypi.org/project/tracewright/)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/smigolsmigol/tracewright/badge)](https://scorecard.dev/viewer/?uri=github.com/smigolsmigol/tracewright)
 
-Trace-replay adapter for [`pydantic-evals`](https://ai.pydantic.dev/evals/). Take a JSONL trace, get a `Dataset` you can run any pydantic-evals evaluator against (`LLMJudge`, `EqualsExpected`, custom embedding-cosine - pydantic-evals owns the eval shape). The artifact your runtime already emits becomes the regression suite.
+Turn captured Pydantic AI OpenTelemetry spans into local, versionable
+[`pydantic-evals`](https://ai.pydantic.dev/evals/) datasets.
+
+Tracewright is the bridge between an agent run you observed and an eval case you can replay. It captures the current
+Pydantic AI `gen_ai.*` span shape in process, preserves trace identity and usage metadata, and rejects spans whose
+prompt or output content is missing, redacted, or malformed.
+
+```text
+Pydantic AI run -> OpenTelemetry model span -> TraceRow -> Pydantic Evals Dataset
+```
+
+## Quick proof
+
+The example below uses Pydantic AI's `TestModel`, so it runs without an API key or hosted observability service.
 
 ```bash
-pip install tracewright
+pip install "tracewright[pydantic-ai,pydantic-evals]"
 ```
 
 ```python
-# pip install tracewright[pydantic-evals]
-import asyncio
-from pydantic_evals.evaluators import EqualsExpected, LLMJudge
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from pydantic_ai import Agent, InstrumentationSettings
+from pydantic_ai.capabilities import Instrumentation
+from pydantic_ai.models.test import TestModel
+from pydantic_evals.evaluators import EqualsExpected
+
+from tracewright import PydanticAITraceExporter, to_pydantic_evals_dataset
+
+exporter = PydanticAITraceExporter()
+provider = TracerProvider()
+provider.add_span_processor(SimpleSpanProcessor(exporter))
+
+agent = Agent(
+    TestModel(),
+    instructions="Answer concisely.",
+    capabilities=[Instrumentation(settings=InstrumentationSettings(tracer_provider=provider))],
+)
+baseline = agent.run_sync("What is 2+2?").output
+
+dataset = to_pydantic_evals_dataset(
+    exporter.rows,
+    name="agent-regression",
+    evaluators=(EqualsExpected(),),
+)
+report = dataset.evaluate_sync(lambda _: baseline)
+print(f"evaluated_cases={len(report.cases)}")
+print(exporter.stats)
+```
+
+`exporter.rows` is an immutable snapshot. `exporter.stats` distinguishes captured cases, non-model spans, and model
+spans that were observed but could not be replayed. Trace and span IDs, timestamps, model name, system instructions,
+and token counts survive in each case's metadata.
+
+The complete runnable version is in
+[`examples/pydantic_ai_to_evals.py`](examples/pydantic_ai_to_evals.py).
+
+## Why this exists
+
+[Pydantic Evals](https://ai.pydantic.dev/evals/) already owns typed datasets, evaluators, execution, and reports.
+[Logfire](https://logfire.pydantic.dev/docs/evaluate/datasets-and-experiments/) adds hosted datasets and manual creation
+of cases from production traces. Tracewright does not replace either one.
+
+It covers a narrower workflow: deterministic, local conversion from telemetry you captured into a dataset you can
+review, store with the code that consumes it, and replay without depending on a hosted trace-selection step.
+
+## Input boundaries
+
+| Input | Status | Contract |
+| --- | --- | --- |
+| In-process Pydantic AI OTel spans | Canonical | Current Pydantic AI v5 `gen_ai.*` model-request attributes |
+| Enriched f3dx JSONL | Supported | Rows include `prompt`, optional `system_prompt`, and `output` |
+| Serialized Pydantic AI span JSONL | Legacy | Exactly one OTel span object per line |
+| Logfire Query API response | Not supported | SQL result envelopes are not span-per-line JSONL |
+| OTLP HTTP payloads | Not supported | OTLP protobuf is a transport format, not the local dataset boundary |
+
+Content capture is an explicit privacy decision. Pydantic AI instrumentation with `include_content=False` produces
+useful telemetry, but not replayable cases; Tracewright counts and refuses those spans. It also does not yet reconstruct
+tool calls or full multi-turn agent state. Those are promotion gates, not silent fallbacks.
+
+## Existing JSONL and CLI path
+
+For an enriched f3dx trace:
+
+```python
 from tracewright import to_pydantic_evals_dataset
 
-dataset = to_pydantic_evals_dataset(
-    "traces.jsonl",
-    name="prod-regression-cw43",
-    evaluators=(EqualsExpected(), LLMJudge(rubric="answer is factually correct")),
-)
-
-async def my_candidate(prompt: str) -> str:
-    return await run_my_agent(prompt)
-
-report = asyncio.run(dataset.evaluate(my_candidate))
-report.print()  # markdown summary, per-case pass/fail, scorer rollups
+dataset = to_pydantic_evals_dataset("traces.jsonl", name="prod-regression")
+dataset.to_file("evals/prod-regression.yaml")
 ```
 
-Same path reads pydantic-ai's native logfire-shaped JSONL spans:
-
-```python
-dataset = to_pydantic_evals_dataset(
-    "logfire_export.jsonl",
-    pydantic_ai_logfire=True,
-    evaluators=(LLMJudge(rubric="answer is factually correct"),),
-)
-```
-
-Lightweight in-process scorers (no pydantic-evals dep) still ship for users who prefer them:
-
-```python
-from tracewright import ReplayEngine, parse_jsonl, ExactMatchScorer, PydanticEquivalenceScorer
-from tracewright._parse import filter_replayable
-
-rows = filter_replayable(parse_jsonl("traces.jsonl"))
-engine = ReplayEngine(candidate_fn=my_candidate, candidate_model="claude-haiku-4")
-for result in engine.replay_many(rows):
-    if not result.all_passed:
-        print(f"divergence: {result.case.prompt[:60]} -> {result.candidate_output[:60]}")
-```
+The lightweight replay engine and self-contained HTML report remain available for users who do not want the
+`pydantic-evals` dependency:
 
 ```bash
-tracewright replay traces.jsonl --candidate myapp.replay:my_candidate \
-    --candidate-model claude-haiku-4 \
-    --report html=report.html \
-    --budget "pass_rate=>=1.0,latency_p95=+10%" -v
+tracewright replay traces.jsonl \
+  --candidate myapp.replay:my_candidate \
+  --candidate-model candidate-v2 \
+  --report html=report.html \
+  --budget "pass_rate=>=1.0,latency_p95=+10%"
 ```
 
-Drop the resulting `report.html` into a CI artifact upload step. The single self-contained file (no JS, no external CSS) renders a side-by-side diff per case + scorer rollups + p50/p95 latency baseline-vs-candidate. `--budget` is comma-separated `metric=op-value`; supported metrics are `latency_p50`, `latency_p95`, `latency_mean`, `score`, `pass_rate`. Operators `+%` / `-%` compare candidate vs baseline; `>=`, `<=`, `==` compare absolute. Exit 2 on any violation.
+The command exits `1` on case failures and `2` on budget violations. Supported budget metrics are `latency_p50`,
+`latency_p95`, `latency_mean`, `score`, `pass_rate`, `tokens_in`, `tokens_out`, and `tokens_total`. Token budgets are
+currently absolute limits over captured baseline usage; relative candidate token comparison is not implemented.
 
-## Why
+## Development
 
-Agent evals are run-once snapshots today (Liu et al. 2024 "AgentBench" arXiv:2308.03688; Yang et al. 2024 "SWE-bench" arXiv:2310.06770). There's no standard way to hold the input distribution fixed and swap the model. Trivedi et al. 2024 ("Toolformer revisited" arXiv:2403.04746) names trace-replay as a missing primitive.
-
-`pydantic-evals` already owns the eval-evaluator-report shape - built-in `LLMJudge`, `EqualsExpected`, `Contains`, `IsInstance`, `MaxDuration`, `Python`, the `Evaluator` Protocol for custom scorers, async retries, markdown reports. Tracewright deliberately does **not** reimplement any of that. It's a 50-line bridge: JSONL traces in, `pydantic_evals.Dataset` out. f3dx is the only Rust runtime emitting Logfire-shaped JSONL natively, and pydantic-ai with logfire enabled writes the same `gen_ai.*` span shape - both feed cleanly through this adapter.
-
-## Architecture
-
-```
-tracewright/
-  src/tracewright/
-    _models.py        TraceRow, Message, ReplayCase, ReplayResult, ScoreResult
-    _parse.py         parse_jsonl + filter_replayable for f3dx-shaped rows
-    _pydantic_ai.py   parse_pydantic_ai_jsonl for OTel logfire spans
-    _score.py         Scorer Protocol + ExactMatchScorer + PydanticEquivalenceScorer
-    _replay.py        ReplayEngine (parse -> case -> candidate_fn -> score)
-    _pydantic_evals.py to_pydantic_evals_dataset adapter (the canonical path)
-    _report.py        Report aggregation + LatencyStats + self-contained HTML render
-    _budget.py        --budget parser + enforcer (latency_p50/p95/mean, score, pass_rate)
-    cli.py            tracewright replay <trace.jsonl> --candidate <import:fn>
-                      [--report html=PATH | json=PATH] [--budget SPEC]
-  tests/
-    fixtures/enriched_trace.jsonl       4-row f3dx-shaped fixture
-    fixtures/pydantic_ai_spans.jsonl    3-row pydantic-ai/logfire-shaped fixture
-    test_replay.py                       engine + parser core
-    test_pydantic_ai_adapter.py          logfire span parser tests
-    test_pydantic_equivalence.py         schema-validate-then-compare scorer tests
+```bash
+python -m pip install -e ".[dev,pydantic-evals]"
+ruff check src tests examples
+mypy src
+pytest -q
+python examples/pydantic_ai_to_evals.py
 ```
 
-## Required trace shape
-
-The replay engine needs three fields beyond the metadata schema: `prompt` (str), `system_prompt` (str | None), `output` (str). Two sources work today out of the box:
-
-- **f3dx**: `f3dx.configure_traces(path, capture_messages=True)` opts in to writing the enriched fields. Off by default for PII-safety. `parse_jsonl(path)` reads them.
-- **pydantic-ai with logfire**: emits OTel spans with `gen_ai.input.messages` + `gen_ai.output.messages` attributes (JSON-encoded `list[ChatMessage]`). `parse_pydantic_ai_jsonl(path)` flattens those into `TraceRow` records the engine consumes the same way.
-
-## tracewright[cache]
-
-`pip install tracewright[cache]` pulls in `f3dx.cache.cached_call`. Wrap candidate fns with it so calibration runs land in a fixture file the rest of the team can replay without an API key. CI runs with `F3DX_BENCH_OFFLINE=1` so a cache miss is a test failure rather than a silent live hit.
-
-```python
-from tracewright import ReplayCase
-from f3dx.cache import Cache, cached_call
-
-cache = Cache("bench/fixtures/openai.redb")
-
-def cached_openai(case: ReplayCase) -> str:
-    request = {"model": "gpt-4o-mini",
-               "messages": [{"role": "user", "content": case.prompt}],
-               "temperature": 0.0, "max_tokens": 200}
-    response = cached_call(cache, request,
-        fetch=lambda r: __import__("openai").OpenAI().chat.completions.create(**r).model_dump(),
-        model="gpt-4o-mini")
-    return response["choices"][0]["message"]["content"] or ""
-```
-
-`examples/cached_candidate.py` is the same thing as a CLI-ready candidate. The full convention is documented in [`smigolsmigol/f3dx`](https://github.com/smigolsmigol/f3dx) at `docs/workflows/real_api_benches.md`.
-
-## Layout
-
-```
-src/tracewright/      core library
-tests/                pytest suite + fixtures
-examples/             reference candidate fns for CLI smoke + docs
-pyproject.toml        hatch build, optional [pydantic-ai] extra
-.github/workflows/ci.yml   ubuntu/macos/windows + py3.10/3.12 + ruff + mypy + pytest + CLI smoke
-```
-
-## What's not here yet
-
-- Direct ingestion of pydantic-ai `Agent.iter()` runs (today: post-run logfire JSONL only)
-
-For embedding-cosine, LLM-judge, semantic-similarity, or any custom scoring: write a `pydantic_evals.evaluators.Evaluator` subclass and pass it via the `evaluators=` kwarg. Pydantic-evals owns that surface; tracewright deliberately doesn't compete with it.
-
-## Sibling projects
-
-The f3d1 ecosystem:
-
-- [`f3dx`](https://github.com/smigolsmigol/f3dx) - Rust runtime your Python imports. Drop-in for openai + anthropic SDKs with native SSE streaming, agent loop with concurrent tool dispatch, OTel emission. `pip install f3dx`.
-- `f3dx.cache` (bundled in `f3dx` since 2026-04-30) - Content-addressable LLM response cache + replay. redb + RFC 8785 JCS + BLAKE3. `pip install f3dx[cache]`. The `tracewright[cache]` extra pulls this in for fixture-backed candidate runs.
-- [`pydantic-cal`](https://github.com/smigolsmigol/pydantic-cal) - Calibration metrics for `pydantic-evals`: ECE, MCE, ACE, Brier, reliability diagrams, Fisher-Rao geometry kernel. `pip install pydantic-cal`.
-- `f3dx.router` (bundled in `f3dx` since 2026-04-30) - In-process Rust router for LLM providers. Hedged-parallel + 429/5xx hot-swap. `pip install f3dx[router]`.
-- [`f3dx-bench`](https://github.com/smigolsmigol/f3dx-bench) - Public real-prod-traffic LLM benchmark dashboard. CF Worker + R2 + duckdb-wasm. [Live](https://f3dx-bench.pages.dev).
-- [`llmkit`](https://github.com/smigolsmigol/llmkit) - Hosted API gateway with budget enforcement, session tracking, cost dashboards, MCP server. [llmkit.sh](https://llmkit.sh).
-- [`keyguard`](https://github.com/smigolsmigol/keyguard) - Security linter for open source projects. Finds and fixes what others only report.
+CI runs on Linux, macOS, and Windows with Python 3.10 and 3.12.
 
 ## License
 
-MIT.
+MIT

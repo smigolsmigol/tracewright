@@ -1,10 +1,4 @@
-"""Typed records for trace rows, replay cases, and replay results.
-
-The `TraceRow` shape is the union of fields f3dx-rt's JSONL sink emits today
-plus the optional message-capture fields that the f3dx capture_messages flag
-will add (next f3dx push). Tracewright works against the enriched shape; the
-parser raises a clear error when the source lacks the fields it needs.
-"""
+"""Typed records for trace rows, replay cases, and replay results."""
 
 from __future__ import annotations
 
@@ -25,12 +19,11 @@ class Message(BaseModel):
 
 
 class TraceRow(BaseModel):
-    """One row from an f3dx JSONL trace sink.
+    """One normalized model-request observation.
 
-    The unenriched f3dx schema (today) carries metadata only: ts, duration_ms,
-    iterations, tool_calls_executed, etc. The enriched schema (next f3dx push,
-    `capture_messages=True`) adds prompt + system_prompt + output + messages
-    so a downstream replay engine can rebuild the exact request.
+    ``source`` and the OTel identifiers preserve where a case came from. The
+    prompt and output fields are optional because privacy-preserving telemetry
+    may intentionally omit content; such rows are not replayable.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -47,6 +40,10 @@ class TraceRow(BaseModel):
     output: str | None = None
     messages: list[Message] | None = None
     model: str | None = None
+
+    source: str | None = None
+    trace_id: str | None = None
+    span_id: str | None = None
 
     # Cost rollup inputs. f3dx-rt writes these unconditionally as of v0.0.8;
     # absent or zero on older traces. Used by Report.cost_delta_pct + the

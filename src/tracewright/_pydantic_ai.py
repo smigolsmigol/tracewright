@@ -1,13 +1,8 @@
-"""Adapter for pydantic-ai's logfire-shaped JSONL traces.
+"""Normalize explicitly serialized Pydantic AI OpenTelemetry spans.
 
-When `pydantic-ai` runs with logfire instrumentation, every model request emits
-an OTel span whose attributes carry `gen_ai.input.messages` and
-`gen_ai.output.messages` (JSON-encoded `list[ChatMessage]`). Logfire dumps
-these spans as JSONL when configured with a local file sink.
-
-This adapter parses that shape into the same `TraceRow` records that the
-f3dx parser produces, so the replay engine can consume both sources without
-caring which runtime emitted them.
+This parser expects one span object per JSONL line. It is not a parser for the
+Logfire Query API response envelope or for OTLP protobuf payloads. Use
+``PydanticAITraceExporter`` for the supported in-process capture path.
 """
 
 from __future__ import annotations
@@ -22,10 +17,13 @@ from tracewright._models import TraceRow
 GEN_AI_INPUT = "gen_ai.input.messages"
 GEN_AI_OUTPUT = "gen_ai.output.messages"
 GEN_AI_MODEL = "gen_ai.request.model"
+GEN_AI_SYSTEM_INSTRUCTIONS = "gen_ai.system_instructions"
+GEN_AI_INPUT_TOKENS = "gen_ai.usage.input_tokens"
+GEN_AI_OUTPUT_TOKENS = "gen_ai.usage.output_tokens"
 
 
 def parse_pydantic_ai_jsonl(source: str | Path | Iterable[str]) -> Iterator[TraceRow]:
-    """Parse pydantic-ai logfire-shaped JSONL spans into TraceRow records.
+    """Parse explicit Pydantic AI OTel span JSONL into ``TraceRow`` records.
 
     Skips spans that aren't model-request spans (no gen_ai.input/output
     attributes). Each yielded TraceRow has prompt + system_prompt + output +
@@ -62,6 +60,30 @@ def _span_to_trace_row(span: dict[str, Any]) -> TraceRow | None:
     else:
         attrs = raw_attrs
 
+    return trace_row_from_pydantic_ai_attributes(
+        attrs,
+        ts=span.get("start_time_unix_nano", 0) / 1e9 if "start_time_unix_nano" in span else 0.0,
+        duration_ms=_duration_ms(span),
+        source="pydantic-ai-otel-jsonl",
+        trace_id=_optional_str(span.get("trace_id")),
+        span_id=_optional_str(span.get("span_id")),
+    )
+
+
+def trace_row_from_pydantic_ai_attributes(
+    attrs: dict[str, Any],
+    *,
+    ts: float,
+    duration_ms: float,
+    source: str,
+    trace_id: str | None = None,
+    span_id: str | None = None,
+) -> TraceRow | None:
+    """Map current Pydantic AI GenAI attributes to a replayable row.
+
+    Returns ``None`` for non-model spans, malformed payloads, and telemetry
+    whose content was intentionally redacted.
+    """
     raw_input = attrs.get(GEN_AI_INPUT)
     raw_output = attrs.get(GEN_AI_OUTPUT)
     if not raw_input or not raw_output:
@@ -73,22 +95,63 @@ def _span_to_trace_row(span: dict[str, Any]) -> TraceRow | None:
     except json.JSONDecodeError:
         return None
 
+    if not _is_message_list(input_messages) or not _is_message_list(output_messages):
+        return None
+
     prompt, system_prompt = _flatten_input(input_messages)
+    explicit_instructions = _flatten_system_instructions(attrs.get(GEN_AI_SYSTEM_INSTRUCTIONS))
+    if explicit_instructions:
+        system_prompt = explicit_instructions
     output = _flatten_output(output_messages)
     if prompt is None or output is None:
         return None
 
     return TraceRow(
-        ts=span.get("start_time_unix_nano", 0) / 1e9 if "start_time_unix_nano" in span else 0.0,
-        duration_ms=_duration_ms(span),
+        ts=ts,
+        duration_ms=duration_ms,
         iterations=1,
         tool_calls_executed=0,
-        messages_count=len(input_messages) + 1,
+        messages_count=len(input_messages) + len(output_messages),
         prompt=prompt,
         system_prompt=system_prompt,
         output=output,
-        model=attrs.get(GEN_AI_MODEL),
+        model=_optional_str(attrs.get(GEN_AI_MODEL)),
+        input_tokens=_nonnegative_int(attrs.get(GEN_AI_INPUT_TOKENS)),
+        output_tokens=_nonnegative_int(attrs.get(GEN_AI_OUTPUT_TOKENS)),
+        source=source,
+        trace_id=trace_id,
+        span_id=span_id,
     )
+
+
+def _is_message_list(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, dict) for item in value)
+
+
+def _flatten_system_instructions(raw: Any) -> str | None:
+    if raw is None:
+        return None
+    try:
+        parts = json.loads(raw) if isinstance(raw, str) else raw
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parts, list):
+        return None
+    chunks = [part.get("content") for part in parts if isinstance(part, dict) and part.get("type") == "text"]
+    text = "\n".join(chunk for chunk in chunks if isinstance(chunk, str) and chunk)
+    return text or None
+
+
+def _optional_str(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _nonnegative_int(value: Any) -> int:
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, int | float) and value >= 0:
+        return int(value)
+    return 0
 
 
 def _otel_value(v: Any) -> Any:

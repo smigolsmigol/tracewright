@@ -81,9 +81,7 @@ def parse_budgets(spec: str) -> list[BudgetConstraint]:
     return out
 
 
-def enforce_budgets(
-    report: Report, budgets: list[BudgetConstraint]
-) -> list[BudgetFailure]:
+def enforce_budgets(report: Report, budgets: list[BudgetConstraint]) -> list[BudgetFailure]:
     """Check each constraint against the Report. Return the failures (empty if OK)."""
     failures: list[BudgetFailure] = []
     for c in budgets:
@@ -94,7 +92,8 @@ def enforce_budgets(
                     constraint=c,
                     actual=0.0,
                     detail=f"unknown metric {c.metric!r}; "
-                    "supported: latency_p50, latency_p95, latency_mean, score, pass_rate",
+                    "supported: latency_p50, latency_p95, latency_mean, score, pass_rate, "
+                    "tokens_in, tokens_out, tokens_total",
                 )
             )
             continue
@@ -146,8 +145,7 @@ def _evaluate(c: BudgetConstraint, actual: float, report: Report) -> tuple[bool,
         else:
             ok = delta_pct >= threshold
         return ok, (
-            f"candidate {c.metric}={actual:.2f} vs baseline {baseline:.2f} "
-            f"({delta_pct:+.1f}%); budget {c.op}{c.value}%"
+            f"candidate {c.metric}={actual:.2f} vs baseline {baseline:.2f} ({delta_pct:+.1f}%); budget {c.op}{c.value}%"
         )
     if c.op == ">=":
         return actual >= c.value, f"{c.metric}={actual:.4f}, budget >= {c.value}"
