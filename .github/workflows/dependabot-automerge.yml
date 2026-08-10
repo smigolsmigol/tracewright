@@ -1,8 +1,8 @@
 name: dependabot-automerge
 on: pull_request_target
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
+  pull-requests: read
 jobs:
   call:
     uses: smigolsmigol/.github/.github/workflows/dependabot-automerge.yml@d6ee5066bab1811fd9d9bf7598d49ce87ae7c520
