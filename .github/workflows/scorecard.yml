@@ -9,9 +9,11 @@ on:
 
 permissions:
   contents: read
-  security-events: write
-  id-token: write
 
 jobs:
   call:
-    uses: smigolsmigol/.github/.github/workflows/scorecard.yml@main
+    uses: smigolsmigol/.github/.github/workflows/scorecard.yml@d6ee5066bab1811fd9d9bf7598d49ce87ae7c520
+    permissions:
+      contents: read
+      id-token: write
+      security-events: write
