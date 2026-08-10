@@ -5,7 +5,7 @@ permissions:
   pull-requests: write
 jobs:
   call:
-    uses: smigolsmigol/.github/.github/workflows/dependabot-automerge.yml@main
+    uses: smigolsmigol/.github/.github/workflows/dependabot-automerge.yml@d6ee5066bab1811fd9d9bf7598d49ce87ae7c520
     permissions:
       contents: write
       pull-requests: write
