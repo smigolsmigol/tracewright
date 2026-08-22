@@ -24,6 +24,9 @@ project tracks [SemVer](https://semver.org/).
 
 ### Changed
 
+- Define the supported product around one workflow: capture Pydantic AI model
+  spans locally and convert them into Pydantic Evals cases. The replay engine,
+  reports, budgets, and enriched JSONL parser remain compatibility surfaces.
 - Replace the unsupported "Logfire JSONL" acquisition claim with the real
   in-process OpenTelemetry contract. The legacy JSONL parser now states its
   exact span-per-line input boundary.

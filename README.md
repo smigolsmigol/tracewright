@@ -5,20 +5,22 @@
 [![Python](https://img.shields.io/pypi/pyversions/tracewright)](https://pypi.org/project/tracewright/)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/smigolsmigol/tracewright/badge)](https://scorecard.dev/viewer/?uri=github.com/smigolsmigol/tracewright)
 
-Turn captured Pydantic AI OpenTelemetry spans into local, versionable
-[`pydantic-evals`](https://ai.pydantic.dev/evals/) datasets.
+Capture Pydantic AI OpenTelemetry model spans as local, versionable
+[`pydantic-evals`](https://pydantic.dev/docs/ai/evals/) datasets.
 
-Tracewright is the bridge between an agent run you observed and an eval case you can replay. It captures the current
-Pydantic AI `gen_ai.*` span shape in process, preserves trace identity and usage metadata, and rejects spans whose
-prompt or output content is missing, redacted, or malformed.
+Tracewright removes the manual step between observing a useful agent run and
+turning it into an eval case. It preserves the prompt, expected output, model,
+token usage, timing, and trace identity. Pydantic Evals continues to own dataset
+storage, evaluators, execution, and reports.
 
 ```text
-Pydantic AI run -> OpenTelemetry model span -> TraceRow -> Pydantic Evals Dataset
+Pydantic AI run -> OpenTelemetry model span -> Pydantic Evals Case
 ```
 
-## Quick proof
+## Quick start
 
-The example below uses Pydantic AI's `TestModel`, so it runs without an API key or hosted observability service.
+The example uses Pydantic AI's `TestModel`, so it needs no provider key or
+hosted observability service.
 
 ```bash
 pip install "tracewright[pydantic-ai,pydantic-evals]"
@@ -30,7 +32,6 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from pydantic_ai import Agent, InstrumentationSettings
 from pydantic_ai.capabilities import Instrumentation
 from pydantic_ai.models.test import TestModel
-from pydantic_evals.evaluators import EqualsExpected
 
 from tracewright import PydanticAITraceExporter, to_pydantic_evals_dataset
 
@@ -43,61 +44,54 @@ agent = Agent(
     instructions="Answer concisely.",
     capabilities=[Instrumentation(settings=InstrumentationSettings(tracer_provider=provider))],
 )
-baseline = agent.run_sync("What is 2+2?").output
+agent.run_sync("What is 2+2?")
 
-dataset = to_pydantic_evals_dataset(
-    exporter.rows,
-    name="agent-regression",
-    evaluators=(EqualsExpected(),),
-)
-report = dataset.evaluate_sync(lambda _: baseline)
-print(f"evaluated_cases={len(report.cases)}")
+dataset = to_pydantic_evals_dataset(exporter.rows, name="agent-regression")
+dataset.to_file("agent-regression.yaml")
 print(exporter.stats)
 ```
 
-`exporter.rows` is an immutable snapshot. `exporter.stats` distinguishes captured cases, non-model spans, and model
-spans that were observed but could not be replayed. Trace and span IDs, timestamps, model name, system instructions,
-and token counts survive in each case's metadata.
+The resulting file is a normal Pydantic Evals dataset. Review it, commit it
+with the code it protects, and evaluate future agent versions against it.
 
-The complete runnable version is in
+The complete runnable example is
 [`examples/pydantic_ai_to_evals.py`](examples/pydantic_ai_to_evals.py).
 
-## Why this exists
+## Contract
 
-[Pydantic Evals](https://ai.pydantic.dev/evals/) already owns typed datasets, evaluators, execution, and reports.
-[Logfire](https://logfire.pydantic.dev/docs/evaluate/datasets-and-experiments/) adds hosted datasets and manual creation
-of cases from production traces. Tracewright does not replace either one.
+`PydanticAITraceExporter` is a standard OpenTelemetry `SpanExporter`. Attach it
+to the tracer provider already used by Pydantic AI. Its `rows` property returns
+an immutable snapshot suitable for `to_pydantic_evals_dataset`.
 
-It covers a narrower workflow: deterministic, local conversion from telemetry you captured into a dataset you can
-review, store with the code that consumes it, and replay without depending on a hosted trace-selection step.
+Each replayable model span becomes one `pydantic_evals.Case`:
 
-## Input boundaries
+| Case field | Source |
+| --- | --- |
+| `inputs` | Last user message |
+| `expected_output` | Assistant text output |
+| `metadata` | The complete `TraceRow`, including system instructions, model, tokens, timing, and trace IDs |
 
-| Input | Status | Contract |
-| --- | --- | --- |
-| In-process Pydantic AI OTel spans | Canonical | Current Pydantic AI v5 `gen_ai.*` model-request attributes |
-| Enriched f3dx JSONL | Supported | Rows include `prompt`, optional `system_prompt`, and `output` |
-| Serialized Pydantic AI span JSONL | Legacy | Exactly one OTel span object per line |
-| Logfire Query API response | Not supported | SQL result envelopes are not span-per-line JSONL |
-| OTLP HTTP payloads | Not supported | OTLP protobuf is a transport format, not the local dataset boundary |
+Non-model spans are ignored. Model spans with missing, redacted, or malformed
+content are counted in `exporter.stats` and are never silently promoted into
+eval cases.
 
-Content capture is an explicit privacy decision. Pydantic AI instrumentation with `include_content=False` produces
-useful telemetry, but not replayable cases; Tracewright counts and refuses those spans. It also does not yet reconstruct
-tool calls or full multi-turn agent state. Those are promotion gates, not silent fallbacks.
+Content capture is a privacy decision. Pydantic AI instrumentation with
+`include_content=False` still produces useful telemetry, but it cannot produce
+replayable prompt and output pairs.
 
-## Existing JSONL and CLI path
+## Boundaries
 
-For an enriched f3dx trace:
+Tracewright deliberately does not:
 
-```python
-from tracewright import to_pydantic_evals_dataset
+- replace Pydantic Evals evaluators, execution, or reports;
+- replace Logfire trace storage or hosted datasets;
+- query the Logfire API or decode OTLP payloads;
+- reconstruct tool calls, full multi-turn state, or `SpanTree` objects.
 
-dataset = to_pydantic_evals_dataset("traces.jsonl", name="prod-regression")
-dataset.to_file("evals/prod-regression.yaml")
-```
-
-The lightweight replay engine and self-contained HTML report remain available for users who do not want the
-`pydantic-evals` dependency:
+`parse_pydantic_ai_jsonl` remains available for files containing exactly one
+serialized span object per line. It is not a generic Logfire export or OTLP
+reader. Enriched Tracewright/f3dx JSONL and the original replay CLI remain as
+compatibility surfaces.
 
 ```bash
 tracewright replay traces.jsonl \
@@ -107,21 +101,21 @@ tracewright replay traces.jsonl \
   --budget "pass_rate=>=1.0,latency_p95=+10%"
 ```
 
-The command exits `1` on case failures and `2` on budget violations. Supported budget metrics are `latency_p50`,
-`latency_p95`, `latency_mean`, `score`, `pass_rate`, `tokens_in`, `tokens_out`, and `tokens_total`. Token budgets are
-currently absolute limits over captured baseline usage; relative candidate token comparison is not implemented.
+New integrations should use `PydanticAITraceExporter` and Pydantic Evals.
 
 ## Development
 
 ```bash
-python -m pip install -e ".[dev,pydantic-evals]"
+python -m pip install -e ".[dev]"
 ruff check src tests examples
 mypy src
 pytest -q
 python examples/pydantic_ai_to_evals.py
 ```
 
-CI runs on Linux, macOS, and Windows with Python 3.10 and 3.12.
+CI runs on Linux, macOS, and Windows with Python 3.10 and 3.12. It also
+replays Tracewright's serialized `TraceRow` contract across supported Pydantic
+versions using Pydantic Canary.
 
 ## License
 
