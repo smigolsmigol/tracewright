@@ -1,4 +1,4 @@
-"""Turn captured agent observations into replayable evaluation cases."""
+"""Capture Pydantic AI spans as local Pydantic Evals datasets."""
 
 from typing import TYPE_CHECKING, Any
 
@@ -55,7 +55,7 @@ __all__ = [
     "to_pydantic_evals_dataset",
     "tool_call_divergence",
 ]
-__version__ = "0.0.8"
+__version__ = "0.1.0"
 
 
 def __getattr__(name: str) -> Any:

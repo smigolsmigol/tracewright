@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tracewright"
-version = "0.0.8"
-description = "Convert captured Pydantic AI OpenTelemetry spans into replayable Pydantic Evals datasets."
+version = "0.1.0"
+description = "Capture Pydantic AI OpenTelemetry spans as local Pydantic Evals datasets."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -18,9 +18,14 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "License :: OSI Approved :: MIT License",
 ]
+keywords = ["pydantic-ai", "pydantic-evals", "opentelemetry", "testing"]
 dependencies = [
     "pydantic>=2.10",
 ]
+
+[project.urls]
+Homepage = "https://github.com/smigolsmigol/tracewright"
+Issues = "https://github.com/smigolsmigol/tracewright/issues"
 
 [project.optional-dependencies]
 pydantic-ai = [
@@ -29,13 +34,6 @@ pydantic-ai = [
 ]
 pydantic-evals = ["pydantic-evals>=2.27,<3"]
 cache = [
-    # f3dx.cache.cached_call -- the f3d1-wide convention for real-API
-    # benches and integration tests. fixture-backed playback so trace
-    # replay against real LLM providers reproduces deterministically
-    # across machines, no API key required for replay, no throttle
-    # exposure. doc: smigolsmigol/f3dx docs/workflows/real_api_benches.md.
-    # candidate fns in examples/cached_candidate.py demonstrate the
-    # pattern for tracewright replay.
     "f3dx>=0.0.18",
 ]
 dev = [
@@ -43,7 +41,6 @@ dev = [
     "opentelemetry-sdk>=1.30",
     "pydantic-ai>=2.27,<3",
     "pydantic-evals>=2.27,<3",
-    "f3dx>=0.0.18",
     "ruff>=0.7",
     "mypy>=1.10",
 ]
