@@ -1,4 +1,4 @@
-"""Pydantic Canary case for Tracewright's normalized trace rows."""
+"""Bumpcheck case for Tracewright's normalized trace rows."""
 
 from tracewright import TraceRow
 
