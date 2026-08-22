@@ -11,6 +11,36 @@ permissions:
   contents: read
 
 jobs:
+  pydantic-compatibility:
+    name: Pydantic compatibility
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: true
+          python-version: "3.12"
+          version: 0.12.5
+
+      - name: Replay the TraceRow contract across Pydantic versions
+        env:
+          PYDANTIC_CANARY_WHEEL: >-
+            https://github.com/smigolsmigol/pydantic-canary/releases/download/v0.1.0/pydantic_canary-0.1.0-py3-none-any.whl#sha256=9541f8fec726e63feca8baf9e28a9a567038dad69cd4ffc322005c59b72dd6ae
+        run: |
+          uvx --from "$PYDANTIC_CANARY_WHEEL" \
+            pydantic-canary check examples/pydantic_canary_case.py \
+            --inputs tests/fixtures/enriched_trace.jsonl \
+            --baseline pydantic==2.10.0 \
+            --candidate pydantic==2.13.4 \
+            --with . \
+            --watch tracewright:tracewright \
+            --python-version 3.12 \
+            --timeout 120
+
   test:
     name: test (${{ matrix.os }} / py${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
