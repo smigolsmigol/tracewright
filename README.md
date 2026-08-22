@@ -115,7 +115,7 @@ python examples/pydantic_ai_to_evals.py
 
 CI runs on Linux, macOS, and Windows with Python 3.10 and 3.12. It also
 replays Tracewright's serialized `TraceRow` contract across supported Pydantic
-versions using Pydantic Canary.
+versions using Bumpcheck.
 
 ## License
 
