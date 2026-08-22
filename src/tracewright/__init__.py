@@ -55,7 +55,7 @@ __all__ = [
     "to_pydantic_evals_dataset",
     "tool_call_divergence",
 ]
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 
 def __getattr__(name: str) -> Any:
