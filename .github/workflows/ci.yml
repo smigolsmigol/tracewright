@@ -28,7 +28,7 @@ jobs:
 
       - name: Replay the TraceRow contract across Pydantic versions
         run: |
-          uvx --from pydantic-canary==0.1.1 \
+          uvx --from pydantic-canary==0.1.2 \
             pydantic-canary check examples/pydantic_canary_case.py \
             --inputs tests/fixtures/enriched_trace.jsonl \
             --baseline pydantic==2.10.0 \
